@@ -166,6 +166,10 @@ def summarise(url, code, body, fmt, limit):
                     "with: dataset OSD-###.")
         print("ERROR:", msg)
         return 1
+    if txt.lstrip().startswith("<"):
+        print("ERROR: received an HTML page instead of API data (possible maintenance window or gateway error).")
+        print(txt[:300])
+        return 1
     if fmt == "json.records":
         try:
             rows = json.loads(txt)
@@ -182,7 +186,10 @@ def summarise(url, code, body, fmt, limit):
         short = [re.sub(r"^OSD-\d+/[^/]+/", "", c) for c in cols]
         print("COLUMNS:", ", ".join(short))
         if "id.accession" in cols:
-            accs = sorted({r["id.accession"] for r in rows}, key=lambda a: int(a.split("-")[1]) if a.split("-")[1].isdigit() else 0)
+            def _acc_sort_key(a):
+                parts = str(a).split("-", 1)
+                return (0, int(parts[1])) if len(parts) == 2 and parts[1].isdigit() else (1, str(a))
+            accs = sorted({r["id.accession"] for r in rows if r.get("id.accession") is not None}, key=_acc_sort_key)
             print(f"DATASETS ({len(accs)}):", ", ".join(accs[:60]) + (" …" if len(accs) > 60 else ""))
         print(f"FIRST {min(limit, len(rows))} ROWS:")
         for r in rows[:limit]:
@@ -202,11 +209,16 @@ EITHER = ["sex", "strain", "age", "genotype", "treatment", "dose", "tissue",
 
 
 def swap_char_factor(url):
-    alt = url
-    for f in EITHER:
-        alt = alt.replace(f"study.characteristics.{f}=", f"study.factor%20value.{f}=") \
-                 .replace(f"study.factor%20value.{f}=", f"study.characteristics.{f}=") \
-            if f"study.characteristics.{f}=" in alt or f"study.factor%20value.{f}=" in alt else alt
+    either_pat = "|".join(re.escape(f) for f in EITHER)
+    pattern = re.compile(rf"(study\.characteristics\.|study\.factor(?:%20| )value\.)((?:{either_pat})=)")
+
+    def _swap(match):
+        prefix, field = match.group(1), match.group(2)
+        if prefix == "study.characteristics.":
+            return f"study.factor%20value.{field}"
+        return f"study.characteristics.{field}"
+
+    alt = pattern.sub(_swap, url)
     return alt if alt != url else None
 
 
@@ -242,7 +254,12 @@ def enrich_datasets(accs):
         code, body = fetch(f"{BASE}/v2/dataset/{acc}/")
         if code != 200:
             return {"accession": acc, "error": f"HTTP {code}"}
-        tree = json.loads(body)
+        if body.lstrip()[:1] == b"<":
+            return {"accession": acc, "error": "HTML response instead of JSON (possible maintenance)"}
+        try:
+            tree = json.loads(body)
+        except json.JSONDecodeError:
+            return {"accession": acc, "error": "Non-JSON response body"}
         row = {"accession": acc}
         for k in ENRICH_KEYS:
             v = _find_key(tree, k)
@@ -277,6 +294,10 @@ def main(argv):
         elif a == "--url-only": url_only = True
         elif a == "--fallback": fallback = True
         else: args.append(a)
+    if not args:
+        print("Missing endpoint.", file=sys.stderr)
+        print(__doc__)
+        return 1
     ep, rest = args[0], args[1:]
 
     if ep == "dataset":

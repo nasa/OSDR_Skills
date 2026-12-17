@@ -76,7 +76,7 @@ the same skill folders apply there.
 
 In a fresh chat / session:
 
-| Ask | *Expect |
+| Ask | Expect |
 |---|---|
 | *List all Drosophila datasets in OSDR with their titles.* | 17 datasets from a `/datasets/` URL with `organism=/drosophila/` |
 | *Which Rodent Research datasets used only female mice?* | ~89 datasets: two queries (RR datasets, then those with any male samples) and a set difference, or one per-dataset sex breakdown |
